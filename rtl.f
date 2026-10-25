@@ -37,7 +37,7 @@ rtl/lib/axil_crossbar_wr.v
 rtl/lib/axil_cdc.v
 rtl/lib/axil_cdc_rd.v
 rtl/lib/axil_cdc_wr.v
-rtl/lib/cdc_blinded.v
+# rtl/lib/cdc_blinded.v
 rtl/lib/cdc_level_to_pulse.sv
 rtl/lib/arbiter.v
 rtl/lib/priority_encoder.v
@@ -51,7 +51,12 @@ rtl/ram_1rw_s.sv
 rtl/regfifo.v
 rtl/pio_divider.v
 rtl/picorv32.v
-rtl/bio_bdma.sv
+# rtl/bio_bdma.sv
+rtl/stdcells_rtl.v
+rtl/mbdff.v
+rtl/bio_bdma_netlist_wrapper.v
+rtl/bio_netlist_redacted.v
+rtl/oss_replacements.v
 rtl/bio_bdma_wrapper.sv
 
 # axi2ahb bridge
