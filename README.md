@@ -165,6 +165,42 @@ Wrote blink\blink.rs
   listing: blink\blink.dis (via riscv-none-elf-objdump)
 ```
 
+#### Optional BIO register access warnings
+
+Enable register access warnings when building from `sw/`.
+
+```sh
+python3 -m ziglang build -Dmodule=blink -Dwarn-register-access=true
+```
+
+With `clang2rustasm.py`, pass `--emit-binary --warn-register-access`.
+The checker warns on reads of x20, x22–x25 or x27–x29 and writes to x30 or
+x31. Warnings go to stderr and allow the build to continue.
+[BIO register table](https://github.com/baochip/baochip-1x/blob/750f0e844bfd0a1bb238aa40c99ee1949e3f7ed5/docs/src/ch02-00-bio-overview.md#L23-L54)
+
+```text
+warning: 0x0010: 0x000a0393 instruction reads write-only BIO register x20 (Quantum)
+warning: 0x0024: 0x00000f93 instruction writes read-only BIO register x31 (Core ID / clock counter)
+```
+
+The existing errata checker detects phantom register fields, including x20 in
+the immediate of `addi x14,x11,-12`. The access checker uses decoded operands.
+For example, `addi x7,x20,0` reads x20, and `mv x20,x0` writes it. The scan
+covers RV32 integer instructions, Zmmul and integer RV32C in the simulator's
+PicoRV32 configuration. Integer ALU hints use the core's decoded operands.
+FENCE and the ECALL/EBREAK traps have no register operands.
+Unsupported or invalid 16/32-bit encodings (including DIV/REM and CSR accesses)
+get an “unchecked” warning. A truncated or ≥48-bit instruction stops the
+existing post-link verifier. The linker supplies the executable extent, so the
+scan ends before appended alignment, data and metadata. For flat images with
+a known code end, `bio_errata_check.scan_register_access(image, code_end)`
+returns the same messages with byte offsets from zero.
+
+In the unmodified APB simulator, programs that read x20 missed their completion
+marker within 4,096 clocks at the tested even Quantum divisors. All 90 waits
+in the single- and consecutive-write tests resumed on their first eligible
+pulse. These measurements cover simulation only. [Quantum investigation and measurements](https://github.com/doraneko94/bio2rtl/tree/ffb24eaf173b00d7915c096356b22d93c8aba9de/research/quantum-wait)
+
 ### Simulating
 
 Change back to the root directory, and run the simulation command:
