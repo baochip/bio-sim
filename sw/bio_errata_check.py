@@ -9,6 +9,12 @@ BUG2_OPCODES = {
     0x03, 0x0F, 0x13, 0x17, 0x37, 0x67, 0x6F, 0x73
 }  # Non-R/S/B opcodes in RV32IMC
 
+# LUI and AUIPC read no register, but the BIO core still acts on bits
+# [19:15]: a field of 20 halts until the next quantum and a field of 30
+# waits for an event, as a read of x20 or x30 would.
+UTYPE_OPCODES = {0x17, 0x37}  # AUIPC, LUI
+UTYPE_RS1_KINDS = {20: "phantom-rs1-quantum", 30: "phantom-rs1-event"}
+
 
 def scan_linked_code(image, code_end):
     """Scan executable bytes, excluding appended data and alignment."""
@@ -46,6 +52,11 @@ def scan_linked_code(image, code_end):
 
         if opcode in BUG2_OPCODES and ((word >> 20) & 31) == 20:
             issues.append((pc, word, "BUG2 phantom-rs2"))
+
+        if opcode in UTYPE_OPCODES:
+            kind = UTYPE_RS1_KINDS.get((word >> 15) & 31)
+            if kind:
+                issues.append((pc, word, kind))
 
         pc += 4
 
