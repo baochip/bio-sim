@@ -1,5 +1,5 @@
 // BIO USB host core 0: bus timeline, transmit, host command interface.
-// Speaks the OP_* protocol documented in bio-sim/clients/usb_bio_host.py.
+// Speaks the OP_* protocol documented below.
 //
 // Reviewer's map of the three-core USB firmware (core 2 is left free):
 //   core 0 (this file)  owns the bus timeline and host-issued packets.  The
@@ -20,6 +20,85 @@
 //              suppresses host-driven edge records)
 //   bit 23     full-speed mode (set/cleared by OP_SPEED; legacy edge flag)
 //   bits 11..15: RX_ECHO, STATS request, XFER active, verdict ANY/ACK.
+//
+// Host command protocol (FIFO0 commands -> FIFO1 replies)
+// =======================================================
+// The host CPU sends 32-bit words to FIFO0. A command word is
+//   [31:24] opcode, [23:0] payload.
+// Simple commands are one word. OP_SEND/OP_XFER are a burst: a packet header
+// word followed by ceil(length/4) little-endian packet bytes (raw wire bytes:
+// PID + payload + CRC), then the next header word, and so on. Core 0 encodes
+// those bytes into cells; it does not generate PIDs or CRCs.
+//
+// Replies on FIFO1 have top byte 0x80|op on success, with a 24-bit payload;
+// errors have top byte 0xFF, [15:8] op and [7:0] error code:
+//   1  unknown opcode / bad burst opcode
+//   2  bad pins (D+ and D- not adjacent; see OP_PINS)
+//   3  not configured (PINS and SPEED must be set; RESET and bursts check)
+//   4  packet too long (more than 67 bytes, including PID and CRC16)
+//   6  zero-length packet (a burst packet needs at least 1 byte)
+//   (5 was removed with the old OP_POWER command)
+//
+// OP_PINS = 1   payload: [4:0] D+ BIO pin, [9:5] D- BIO pin,
+//                         [14:10] DIR BIO pin, [15] DIR drive-high level,
+//                         [16] invert data inputs.
+//   D+ and D- must be adjacent pins (difference 1), either order; otherwise
+//   error 2. DIR must be a distinct pin. Pins are 5-bit BIO pin numbers
+//   0..31. Device power is out-of-band (there is no PWR pin in this command).
+//   Success payload: 4 (protocol version). Also releases the polled edge core
+//   (event bit 22) once the pin map is valid.
+// OP_SPEED = 2  payload bit0: 1 = full speed (12 Mbps), 0 = low speed
+//               (1.5 Mbps). Success payload: measured QPER (core-0 quantum
+//               period in fclk cycles per 256 quantum ticks).
+// OP_SOF = 4    payload bit0 enables/disables SOF (full speed) or keep-alive
+//               (low speed) frame markers. Success payload: 0.
+// OP_RESET = 5  payload: SE0 duration in quantum periods (0 is treated as 1).
+//               Requires PINS and SPEED (otherwise error 3). Clears the frame
+//               number. Success payload: 0.
+// OP_SEND = 6   burst command (see below); no answer is awaited. Success
+//               payload: [10:0] frame number in which the burst was sent.
+// OP_STATUS = 7 payload 0. Reply payload:
+//                 [10:0]  frame number
+//                 [11]    D+ sample (1 = high)
+//                 [12]    D- sample (1 = high)
+//                 [18:13] flags: bit0 PINS_OK, bit1 SPEED_OK, bit2 FULL,
+//                         bit3 unused, bit4 SOF, bit5 RESETTING
+//               D+/D- samples are physical bus levels (input inversion is
+//               corrected before reporting).
+// OP_RX = 8     payload bit0 = echo (also report host-transmitted packets with
+//               PF_OWN), bit1 = request a core-3 STATS record. Success
+//               payload: current shared event bits [23:0].
+// OP_XFER = 9   burst command that waits for and ACKs the device's answer
+//               (see below).
+//
+// Burst format for OP_SEND / OP_XFER:
+//   header: [31:24] OP_SEND (the last header may be OP_SEND or OP_XFER),
+//           [23:12] reserve bits (last header only; answer window in bit
+//                   times), [11] SEND_MORE (another packet follows),
+//           [10:0]  packet length in bytes (1..67).
+//   Then ceil(length/4) little-endian payload words (unused high bytes zero).
+//   Every header except the last has OP_SEND and SEND_MORE=1; the last has
+//   SEND_MORE=0 and opcode OP_SEND or OP_XFER. Each packet is raw wire bytes:
+//   PID + up to 64 payload bytes + CRC16, at most 67 bytes.
+//
+// Packet timing and OP_XFER:
+//   Core 0 inserts 3 active-J gap cells between packets in a burst. If SOF is
+//   enabled, a burst that would collide with the next frame marker is deferred
+//   until after the SOF/keep-alive. OP_SEND reserves reserve+2 bit times
+//   before the next burst starts and replies with the frame number.
+//   OP_XFER sets EV_XFER before transmitting, then waits for core 3's verdict
+//   until en + reserve + 4 bit times (reserve should cover the maximum
+//   expected answer, including bit stuffing and decoding). If core 3 reports
+//   a clean DATA0/DATA1 packet (EV_V_ACK), core 0 immediately emits the
+//   pre-encoded ACK and reports outcome 0. Any other answer reports outcome
+//   1; no answer reports outcome 2. XFER reply payload:
+//     [13:11] outcome: 0 ACK, 1 answer, 2 timeout (3 is reserved as no-end
+//                      in the Python client), [10:0] frame number.
+//   The device answer is also placed on FIFO3 by core 3 with PF_RESP set;
+//   read it from FIFO3 after the XFER reply.
+//
+// Device power is not handled by this core: drive the board VBUS switch from
+// the host CPU/Xous side.
 //
 // This core is deliberately small and allocation-free: all state is static
 // (`s_g`), and the hot paths are hand-written assembly because a full-speed
