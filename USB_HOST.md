@@ -19,7 +19,7 @@ checker, and the two USB host test layers in this repository:
 | `sw/usb_edge/` | Core 1 polled edge sampler for both data pins (core 2 is free). |
 | `sw/usb_rx/` | Core 3 packet decoder/CRC/verdict firmware. |
 | `sw/build_usb.py` | Standalone firmware build driver for `usb_host`, `usb_edge`, and `usb_rx`; uses the local `clang2rustasm.py`, `map_regs.py`, and `bio_errata_check.py`. |
-| `sw/usb_host`, `sw/usb_edge`, `sw/usb_rx` | In the standalone repo these are ordinary directories containing the firmware sources and built `.bin`/`.rs`. In a development checkout they may be symlinks to `../xous-core/services/usb-bao1x-host/bio/*`; follow the symlink when staging a standalone tree. |
+| `sw/usb_host`, `sw/usb_edge`, `sw/usb_rx` | In the standalone repo these are ordinary directories containing the firmware sources. In co-development with xous-core, this is replaced with a `../xous-core/services/usb-bao1x-host/bio/*` and then the code is updated here. |
 | `configs/usb_*.jsonc` | Device-model and BIO setup configs for USB tests. |
 | `clients/usb_refhost.py` | Python USB reference host for device-model/refhost tests. |
 | `clients/usb_bio_host.py` | Python host-CPU driver for the BIO firmware protocol (`--test tx`, `rx`, `xact`, `--sweep`). |
@@ -46,7 +46,7 @@ sudo apt-get install \
 ```
 
 Check that `verilator` has a version >= 5.0.53. It's very unlikely that your
-distribution is older than this, so expect to clone the verilator repo and
+distribution is this new, so expect to clone the verilator repo and
 build from source.
 
 `binutils-riscv64-linux-gnu` is optional: it supplies a RISC-V `objdump` for

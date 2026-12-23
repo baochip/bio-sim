@@ -7,7 +7,7 @@
 // fails the run.
 //
 //   make build && build/bio_sim configs/usb_refhost_smoke.jsonc
-//   python3 tools/usb_trace.py waveform/usb_refhost_smoke.vcd
+//   python3 usb-scripts/usb_trace.py waveform/usb_refhost_smoke.vcd
 {
   "fclk_mhz": 700,
   "usb_device": {

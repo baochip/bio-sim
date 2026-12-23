@@ -325,7 +325,7 @@ def main() -> int:
     if missing:
         print(
             f"{', '.join(f'sw/{m}/{m}.bin' for m in missing)} missing: in bio-sim/sw run\n"
-            + "\n".join(f'  python3 -m ziglang build "-Dmodule={m}" "-Demit-listing=false"' for m in missing),
+            + "\n".join(f'  python3 build_usb.py --listing {m}' for m in missing),
             file=sys.stderr,
         )
         return 2

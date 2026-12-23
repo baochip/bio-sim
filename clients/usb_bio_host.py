@@ -23,7 +23,7 @@ Afterwards check the bus trace (timing, SOF interval, frame guard):
 
   build/bio_sim configs/usb_tx_fs_driven.jsonc &
   python3 clients/usb_bio_host.py --speed full
-  python3 tools/usb_trace.py waveform/usb_tx_fs_driven.vcd --sim-timing --sigrok
+  python3 usb-scripts/usb_trace.py waveform/usb_tx_fs_driven.vcd --sim-timing --sigrok
 
 The receive test (--test rx, configs/usb_rx_fs.jsonc and usb_rx_ls.jsonc)
 reads what core 3 (sw/usb_rx) decodes from FIFO3 and checks every packet,
@@ -72,7 +72,7 @@ import sys
 import time
 from dataclasses import dataclass
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "usb-scripts"))
 import usb_proto as usb  # noqa: E402
 import usb_refhost  # noqa: E402
 

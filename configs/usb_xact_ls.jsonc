@@ -5,7 +5,7 @@
 //   cd sw && for m in usb_host usb_edge usb_rx; do python3 -m ziglang build -Dmodule=$m -Demit-listing=false; done
 //   build/bio_sim configs/usb_xact_ls.jsonc &
 //   python3 clients/usb_bio_host.py --speed low --test xact
-//   python3 tools/usb_trace.py waveform/usb_xact_ls.vcd --sim-timing --sigrok
+//   python3 usb-scripts/usb_trace.py waveform/usb_xact_ls.vcd --sim-timing --sigrok
 {
   "fclk_mhz": 700,
   "usb_device": {

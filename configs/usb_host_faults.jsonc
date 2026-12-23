@@ -5,7 +5,7 @@
 // but both the model and the trace checker must report the violations:
 //
 //   build/bio_sim configs/usb_host_faults.jsonc              # exit 1: "host ACK came 9.00 bit times ..."
-//   python3 tools/usb_trace.py waveform/usb_host_faults.vcd --sim-timing   # exit 1: host errors
+//   python3 usb-scripts/usb_trace.py waveform/usb_host_faults.vcd --sim-timing   # exit 1: host errors
 {
   "fclk_mhz": 700,
   "usb_device": {

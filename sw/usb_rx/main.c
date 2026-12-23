@@ -1,5 +1,5 @@
 // BIO USB decoder core 3: turns edge records from FIFO2 into packet records
-// on FIFO3 (documented in bio-sim/clients/usb_bio_host.py).
+// on FIFO3 (protocol documented below).
 //
 // Reviewer's path through the receive side:
 //   1. Core 1 (usb_edge, polled) pushes one word per data-line state change
@@ -16,14 +16,7 @@
 //   3. The decoded packet is held in a small 4-entry queue (q_out/pktbufs) so
 //      validation/copying to the FIFO3 ring does not stall the hot edge loop.
 //      finalize_one() validates the packet, records timing stats, and emits a
-//      FIFO3 record:
-//        word 0: [31:28] 0xA packet kind | [27:18] flags | [17:8] length |
-//                [7:0] PID byte
-//        word 1: start-of-packet timestamp (low 29 bits)
-//        words 2..: payload bytes, up to 68 bytes per record (17 words)
-//      STATS records use kind 0xC (the host parser also recognizes a DROP
-//      record kind 0xE, but this firmware reports its dropped count inside
-//      STATS instead of emitting separate records).
+//      FIFO3 record (format below).
 //   4. main() drains the pending record queue, copies records to FIFO3 when
 //      it has room (FIFO3_NF bit30), and generates STATS records on request.
 //
@@ -35,6 +28,58 @@
 // The decoder is deliberately hand-written assembly in the inner path: bit
 // periods at full speed are 58 fclk cycles, and working from edge timestamps
 // lets this core decode even while core 0 is still transmitting the burst.
+// FIFO2 input edge records (from core 1, usb_edge):
+//   one word per data-line state change:
+//     [31]    SE0 sample
+//     [30]    host driving (own packet)
+//     [29:0]  fclk timestamp
+//   The polled edge core also emits a non-SE0 release word after each SE0;
+//   this core skips one non-SE0 word after every SE0 marker.
+//
+// FIFO3 output record protocol:
+//   Core 3 writes records only when FIFO3 is not full (event bit 30). Every
+//   record starts with a 32-bit header whose [31:28] field selects the kind:
+//
+//   kind 0xA PACKET (2 header words + payload words):
+//     word 0: [31:28] 0xA | [27:18] flags | [17:8] length | [7:0] PID byte
+//             flags are PF_* bits (see below); length is the decoded wire
+//             byte count, including PID and CRC (at most 68 bytes are kept).
+//     word 1: SOP timestamp, low 29 bits of the core clock.
+//     words 2..: decoded bytes, little-endian packed, ceil(length/4) words
+//                capped at 17 words (68 bytes). If length > 68, the header
+//                still reports the full length and PF_LONG is set.
+//
+//     PF_* flags (word 0 bits 27:18):
+//       bit 0  PF_RESP   device answer to an OP_XFER on core 0
+//       bit 1  PF_OWN    host-transmitted packet (reported only if echo is on)
+//       bit 2  PF_CRC    CRC5 or CRC16 error
+//       bit 3  PF_STUFF  bit-stuffing error
+//       bit 4  PF_ALIGN  leftover bits at the end of the packet
+//       bit 5  PF_PID    invalid PID complement or unsupported PID
+//       bit 6  PF_LEN    length inconsistent with PID, or zero length
+//       bit 7  PF_LONG   more than 68 bytes; payload truncated
+//       bit 8  PF_NO_EOP no EOP seen (defined; not currently emitted)
+//       bit 9  PF_SYNC   early EOP / missing SYNC
+//     Host-transmitted packets (own) are dropped unless OP_RX echo is set.
+//     A device answer while core 0 is running OP_XFER gets PF_RESP; the
+//     record stays on FIFO3 for the host to read after the XFER reply.
+//
+//   kind 0xC STATS (5 words total):
+//     word 0: 0xC0000004 (kind 0xC, four payload words)
+//     word 1: packets decoded since the previous STATS record
+//     word 2: worst SOP-to-decoder lag in fclk cycles
+//     word 3: worst SE0-to-CRC-verdict time in fclk cycles
+//     word 4: cumulative dropped packet count
+//     The per-interval maxima reset after each STATS record; dropped is
+//     monotonic. Requested by OP_RX bit 1 (EV_STATS_REQ).
+//
+//   kind 0xE DROP (recognized by host parsers, not emitted by this firmware):
+//     word 0: [31:28] 0xE | [27:0] dropped count.
+//     This decoder reports its dropped count inside the STATS record instead.
+//
+// Decoded packets are queued in a 4-entry queue so edge decoding does not
+// stall; FIFO3 records are staged through a 32-word ring and dropped (counted
+// in STATS) if the ring is full.
 #include <stdint.h>
 #include "bio.h"
 
