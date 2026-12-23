@@ -6,8 +6,8 @@
 // error. Each one must be retried by the host and end with the right data.
 //
 //   build/bio_sim configs/usb_device_faults.jsonc
-//   python3 tools/usb_trace.py waveform/usb_device_faults.vcd --sim-timing          # exit 1: device errors
-//   python3 tools/usb_trace.py waveform/usb_device_faults.vcd --sim-timing --allow-device-faults   # exit 0
+//   python3 usb-scripts/usb_trace.py waveform/usb_device_faults.vcd --sim-timing          # exit 1: device errors
+//   python3 usb-scripts/usb_trace.py waveform/usb_device_faults.vcd --sim-timing --allow-device-faults   # exit 0
 {
   "fclk_mhz": 700,
   "usb_device": {
