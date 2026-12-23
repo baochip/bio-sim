@@ -9,7 +9,7 @@
 //   - IN to address 9 (nobody there): the host must then wait >= 18 bit times
 //   - OUT + 64 bytes of 0xFF (most bit stuffing) and of 0x00 (most edges)
 //
-// Command words are documented in sw/usb_host/README.md; the bytes after each
+// Command words are documented in sw/usb_host/main.c; the bytes after each
 // SEND header are the packet, little endian. Replies on FIFO1 are printed by
 // the fifo_drain steps. Build the program first:
 //
