@@ -52,8 +52,12 @@ def scan_linked_code(image, code_end):
     return issues
 
 
-def check_linked_binary(bin_path):
-    """Validate and strip a 4-byte linker-resolved code-end footer."""
+def check_linked_binary(bin_path, image_limit=0xF00):
+    """Validate and strip a 4-byte linker-resolved code-end footer.
+
+    image_limit is the maximum code+data size; the default 0xF00 leaves
+    the conventional 256-byte stack at the top of the 4 KiB core RAM.
+    """
     path = Path(bin_path)
     linked = path.read_bytes()
 
@@ -63,9 +67,9 @@ def check_linked_binary(bin_path):
     code_end = int.from_bytes(linked[-4:], "little")
     image = linked[:-4]
 
-    if len(image) > 0xF00:
+    if len(image) > image_limit:
         raise ValueError(
-            f"BIO image exceeds 0xF00 bytes: {len(image)} bytes"
+            f"BIO image exceeds 0x{image_limit:X} bytes: {len(image)} bytes"
         )
 
     issues = scan_linked_code(image, code_end)
