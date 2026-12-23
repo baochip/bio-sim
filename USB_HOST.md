@@ -4,11 +4,11 @@ This guide covers the USB host firmware, device models, Python clients, trace
 checker, and the two USB host test layers in this repository:
 
 * **Self-contained tests (no `xous-core` needed):** `bio-sim` + the three BIO
-  firmware images + the Python clients in `clients/` + `tools/usb_trace.py`.
-  The entry point is `tools/regress.py` (15 raw cases).
+  firmware images + the Python clients in `clients/` + `usb-scripts/usb_trace.py`.
+  The entry point is `usb-scripts/regress.py` (15 raw cases).
 * **Rust host stack tests (need `xous-core`):** `services/usb-bao1x-host`
-  runs through `bio-sim-host` using the 19-case table in `tools/rust_host.py`.
-  The Linux entry point is `tools/usb_host_regression.py`; `tools/rust_host.py`
+  runs through `bio-sim-host` using the 19-case table in `usb-scripts/rust_host.py`.
+  The Linux entry point is `usb-scripts/usb_host_regression.py`; `usb-scripts/rust_host.py`
   is the same suite for Linux or Windows/WSL.
 
 ## What is in the tree
@@ -23,12 +23,12 @@ checker, and the two USB host test layers in this repository:
 | `configs/usb_*.jsonc` | Device-model and BIO setup configs for USB tests. |
 | `clients/usb_refhost.py` | Python USB reference host for device-model/refhost tests. |
 | `clients/usb_bio_host.py` | Python host-CPU driver for the BIO firmware protocol (`--test tx`, `rx`, `xact`, `--sweep`). |
-| `tools/usb_trace.py` | USB waveform/trace decoder and timing checker for `waveform/*.vcd`. |
-| `tools/usb_proto.py` | Shared wire/protocol helpers for the Python clients. |
-| `tools/regress.py` | Raw `bio-sim` USB regression: every USB config + Python client + USB trace checker (15 cases). |
-| `tools/sweep_rx.py` | Optional long-running receiver timing/fault sweep, based on `usb_bio_host.py --test rx --sweep`. |
-| `tools/rust_host.py` | Authoritative 19-case Rust host stack table and runner (Linux, or Windows with `bio-sim` in WSL). |
-| `tools/usb_host_regression.py` | Linux runner for the same 19-case Rust suite; imports the case table from `tools/rust_host.py`. |
+| `usb-scripts/usb_trace.py` | USB waveform/trace decoder and timing checker for `waveform/*.vcd`. |
+| `usb-scripts/usb_proto.py` | Shared wire/protocol helpers for the Python clients. |
+| `usb-scripts/regress.py` | Raw `bio-sim` USB regression: every USB config + Python client + USB trace checker (15 cases). |
+| `usb-scripts/sweep_rx.py` | Optional long-running receiver timing/fault sweep, based on `usb_bio_host.py --test rx --sweep`. |
+| `usb-scripts/rust_host.py` | Authoritative 19-case Rust host stack table and runner (Linux, or Windows with `bio-sim` in WSL). |
+| `usb-scripts/usb_host_regression.py` | Linux runner for the same 19-case Rust suite; imports the case table from `usb-scripts/rust_host.py`. |
 | `../xous-core/services/usb-bao1x-host/` | Optional Rust crate (`Bao1xHost`, Cotton `HostController` impl, bus check, Xous service, `bio-sim-host` bin). |
 
 ## Clean-environment setup (Debian/Ubuntu)
@@ -81,7 +81,7 @@ All Python test scripts use only the standard library.
   5.020.
 * **sigrok:** tested with `sigrok-cli 0.7.2` and `libsigrokdecode 0.5.3`
   (Ubuntu 24.04 packages). `--sigrok` requires the `usb_signalling` and
-  `usb_packet` decoders. `tools/usb_trace.py` invokes them as
+  `usb_packet` decoders. `usb-scripts/usb_trace.py` invokes them as
   `usb_signalling:dp=dp:dm=dm,usb_packet:signalling=<full-speed|low-speed>`
   and accepts either `dp/dm` or `usb.dp/usb.dm` VCD channel names.
 * **zig:** the firmware build checks `$ZIG`, then `zig` on `PATH`, then
@@ -124,24 +124,24 @@ produces `build/bio_sim`. If you are offline, copy a copy of the single-header
 ### All raw USB tests (15 cases)
 
 ```bash
-python3 tools/regress.py
+python3 usb-scripts/regress.py
 ```
 
-`tools/regress.py` runs every `configs/usb_*.jsonc` case in the table below,
+`usb-scripts/regress.py` runs every `configs/usb_*.jsonc` case in the table below,
 starts its Python client when the case is driven, and runs
-`tools/usb_trace.py --sim-timing` on the generated VCD (`--sigrok` is
+`usb-scripts/usb_trace.py --sim-timing` on the generated VCD (`--sigrok` is
 included by default when `sigrok-cli` is installed). Logs are written to
 `/tmp/bio-usb-regress` by default.
 
 Useful options:
 
 ```bash
-python3 tools/regress.py --list                  # list the 15 cases
-python3 tools/regress.py --only tx_ -v           # subset; print failing logs
-python3 tools/regress.py --no-sigrok             # skip sigrok-cli cross-check
-python3 tools/regress.py --build                 # run 'make build' first
-python3 tools/regress.py --log-dir /tmp/my-logs
-python3 tools/regress.py --timeout 1200          # seconds per step
+python3 usb-scripts/regress.py --list                  # list the 15 cases
+python3 usb-scripts/regress.py --only tx_ -v           # subset; print failing logs
+python3 usb-scripts/regress.py --no-sigrok             # skip sigrok-cli cross-check
+python3 usb-scripts/regress.py --build                 # run 'make build' first
+python3 usb-scripts/regress.py --log-dir /tmp/my-logs
+python3 usb-scripts/regress.py --timeout 1200          # seconds per step
 ```
 
 The script exits 0 only when all selected cases pass. In a clean Ubuntu 24.04
@@ -171,17 +171,17 @@ Start a config and run its client directly; examples:
 # Full-speed transmit, driven, checked by the Python host-CPU driver
 build/bio_sim configs/usb_tx_fs_driven.jsonc &
 python3 clients/usb_bio_host.py --port 5555 --speed full
-python3 tools/usb_trace.py waveform/usb_tx_fs_driven.vcd --sim-timing --sigrok
+python3 usb-scripts/usb_trace.py waveform/usb_tx_fs_driven.vcd --sim-timing --sigrok
 
 # Full-speed BIO-as-host transaction test
 build/bio_sim configs/usb_xact_fs.jsonc &
 python3 clients/usb_bio_host.py --port 5555 --speed full --test xact
-python3 tools/usb_trace.py waveform/usb_xact_fs.vcd --sim-timing
+python3 usb-scripts/usb_trace.py waveform/usb_xact_fs.vcd --sim-timing
 
 # Low-speed keyboard receive test
 build/bio_sim configs/usb_rx_ls.jsonc &
 python3 clients/usb_bio_host.py --port 5555 --speed low --test rx
-python3 tools/usb_trace.py waveform/usb_rx_ls.vcd --sim-timing
+python3 usb-scripts/usb_trace.py waveform/usb_rx_ls.vcd --sim-timing
 ```
 
 `usb_bio_host.py` sends plain SEND bursts for `--test tx` (default), checks
@@ -193,8 +193,8 @@ and runs the transaction/class-driver path over XFER for `--test xact`.
 ### Optional receiver timing sweep
 
 ```bash
-python3 tools/sweep_rx.py --quick
-python3 tools/sweep_rx.py --speed full --only jitter_ns
+python3 usb-scripts/sweep_rx.py --quick
+python3 usb-scripts/sweep_rx.py --speed full --only jitter_ns
 ```
 
 This is a longer report generator over `clock_ppm`, `jitter_ns`, `skew_ns`,
@@ -205,11 +205,11 @@ This is a longer report generator over `clock_ppm`, `jitter_ns`, `skew_ns`,
 
 * **`rx_fs` / `rx_ls` SOF handover:** the reference host and BIO each have a
   frame timer during handoff, so up to two `SOF interval` and two `SOF frame`
-  trace diagnostics are expected. `tools/regress.py` allows exactly these
+  trace diagnostics are expected. `usb-scripts/regress.py` allows exactly these
   four via `RX_KNOWN`.
 * **Pre-reset initial SOF:** the test clients enable SOF just before the
   initial bus reset; core 0 emits one SOF immediately and then resets the
-  frame number. `tools/usb_trace.py` does not compare SOF timing across a
+  frame number. `usb-scripts/usb_trace.py` does not compare SOF timing across a
   reset, and its sigrok cross-check accepts sigrok's omission of that initial
   pre-reset SOF (`ignoring pre-reset SOF`).
 * **Intentional fault cases:** `device_faults`, `host_faults`, and
@@ -233,19 +233,19 @@ Point the scripts at it with `XOUS_CORE` (the default is the sibling
 
 ```bash
 cd /path/to/bio-sim
-XOUS_CORE=/path/to/xous-core python3 tools/usb_host_regression.py
+XOUS_CORE=/path/to/xous-core python3 usb-scripts/usb_host_regression.py
 ```
 
-`tools/usb_host_regression.py` runs `cargo build -p usb-bao1x-host --bin
+`usb-scripts/usb_host_regression.py` runs `cargo build -p usb-bao1x-host --bin
 bio-sim-host --features sim` in `XOUS_CORE` unless `--no-build` is passed,
 then drives the 19 cases against the three-core `configs/usb_xact_*.jsonc`
 configs. Use `--only SUBSTRING`, `--list`, `--port`, `--timeout`,
 `--log-dir`, or `--runner PATH` as needed. The older cross-platform
-`tools/rust_host.py` runs the same case table directly (including on Windows
+`usb-scripts/rust_host.py` runs the same case table directly (including on Windows
 with `bio-sim` in WSL):
 
 ```bash
-XOUS_CORE=/path/to/xous-core python3 tools/rust_host.py --only check
+XOUS_CORE=/path/to/xous-core python3 usb-scripts/rust_host.py --only check
 ```
 
 ### Rust host regression cases (19)
@@ -295,12 +295,12 @@ stack's bus check and class drivers are described in
   reference-host traffic only; `usb_bio_host.py --test rx` checks those
   paths. Normal MSC runs show host handshake max ~7.0 bits and `errors=0`,
   and the Rust host suite requires `errors=0` for every case.
-* **Trace timing.** Always pass `--sim-timing` to `tools/usb_trace.py` for
+* **Trace timing.** Always pass `--sim-timing` to `usb-scripts/usb_trace.py` for
   waveform traces produced by these configs because simulation intentionally
   shortens reset/setup intervals. Use `--sigrok` only when `sigrok-cli` and
   the `usb_signalling`/`usb_packet` decoders are installed.
 * **Driven ports.** Each driven config listens on its configured port (5555
-  in shipped configs; `tools/rust_host.py` and `tools/usb_host_regression.py`
+  in shipped configs; `usb-scripts/rust_host.py` and `usb-scripts/usb_host_regression.py`
   rewrite the `serve` command per case). Do not run multiple driven sims for
   the same case/port simultaneously; wait for a simulator to exit before
   reusing its port.
