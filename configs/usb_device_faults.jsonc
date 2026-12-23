@@ -1,0 +1,49 @@
+// A misbehaving low speed device, to show that the host side recovers and
+// that the trace checker notices. The device's clock is 2.5% fast (the limit
+// is 1.5%), its edges have 110 ns of jitter (limit 95), it answers anywhere
+// from 3 to 8 bit times late (limit 6.5), and three of its responses are
+// broken on purpose: a CRC error, no response at all, and a bit stuffing
+// error. Each one must be retried by the host and end with the right data.
+//
+//   build/bio_sim configs/usb_device_faults.jsonc
+//   python3 tools/usb_trace.py waveform/usb_device_faults.vcd --sim-timing          # exit 1: device errors
+//   python3 tools/usb_trace.py waveform/usb_device_faults.vcd --sim-timing --allow-device-faults   # exit 0
+{
+  "fclk_mhz": 700,
+  "usb_device": {
+    "device": "keyboard",
+    "pins": { "dp": 18, "dm": 17, "dir": 23, "pwr": -1 },
+    "refhost": true,
+    "trace": "usb_device_faults.vcd",
+    "seed": 7,
+    "clock_ppm": 25000,
+    "jitter_ns": 110,
+    "resp_delay_bits": 3,
+    "resp_delay_max_bits": 8,
+    "faults": [
+      { "kind": "crc", "nth": 2 },
+      { "kind": "noresp", "nth": 4 },
+      { "kind": "stuff", "nth": 6 }
+    ]
+  },
+  "commands": [
+    { "cmd": "usb", "line": "sof on", "expect": "usb ok" },
+    { "cmd": "usb", "line": "reset 20", "expect": "usb ok reset" },
+    // response 1: ACK
+    { "cmd": "usb", "line": "xact setup 0 0 8006000100004000", "expect": "usb ack" },
+    // response 2: DATA1 with a bad CRC; the host must not ACK it
+    { "cmd": "usb", "line": "xact in 0 0", "expect": "usb err CRC16 error" },
+    // response 3: the device times out waiting for the ACK and sends the same DATA1 again
+    { "cmd": "usb", "line": "xact in 0 0", "expect": "usb data1 8 1201100100000008" },
+    // response 4: dropped
+    { "cmd": "usb", "line": "xact in 0 0", "expect": "usb timeout" },
+    // response 5: the next packet
+    { "cmd": "usb", "line": "xact in 0 0", "expect": "usb data0 8 4f1c020010010102" },
+    // response 6: bit stuffing violation
+    { "cmd": "usb", "line": "xact in 0 0", "expect": "usb err" },
+    // response 7: retried
+    { "cmd": "usb", "line": "xact in 0 0", "expect": "usb data1 2 0001" },
+    { "cmd": "usb", "line": "xact out 0 0 1", "expect": "usb ack" },
+    { "cmd": "usb", "line": "wait 100", "expect": "usb ok" }
+  ]
+}
