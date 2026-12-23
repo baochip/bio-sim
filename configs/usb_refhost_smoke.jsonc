@@ -1,0 +1,83 @@
+// USB model smoke test: the reference host enumerates the low speed keyboard
+// model and reads one keystroke. No BIO firmware is involved; this checks the
+// device model, the bus resolution and the trace writer on their own.
+//
+// Every "usb" step carries an "expect" prefix, so a wrong answer stops the run
+// with exit code 1. Any protocol or fixture error logged by the model also
+// fails the run.
+//
+//   make build && build/bio_sim configs/usb_refhost_smoke.jsonc
+//   python3 tools/usb_trace.py waveform/usb_refhost_smoke.vcd
+{
+  "fclk_mhz": 700,
+  "usb_device": {
+    "device": "keyboard",
+    "pins": { "dp": 18, "dm": 17, "dir": 23, "pwr": -1 },  // pwr -1: always powered
+    "refhost": true,
+    "trace": "usb_refhost_smoke.vcd",
+    "verbose": 1,
+    "keyboard": { "type_text": "Hi" }
+  },
+  "commands": [
+    { "cmd": "usb", "line": "sof on", "expect": "usb ok" },
+    { "cmd": "usb", "line": "wait 20", "expect": "usb ok" },
+    { "cmd": "usb", "line": "reset 20", "expect": "usb ok reset" },
+
+    // GET_DESCRIPTOR(DEVICE, 64) at address 0: 8 + 8 + 2 bytes, then status OUT
+    { "cmd": "usb", "line": "xact setup 0 0 8006000100004000", "expect": "usb ack" },
+    { "cmd": "usb", "line": "xact in 0 0", "expect": "usb data1 8 1201100100000008" },
+    { "cmd": "usb", "line": "xact in 0 0", "expect": "usb data0 8 4f1c020010010102" },
+    { "cmd": "usb", "line": "xact in 0 0", "expect": "usb data1 2 0001" },
+    { "cmd": "usb", "line": "xact out 0 0 1", "expect": "usb ack" },
+
+    // SET_ADDRESS(5), status IN
+    { "cmd": "usb", "line": "xact setup 0 0 0005050000000000", "expect": "usb ack" },
+    { "cmd": "usb", "line": "xact in 0 0", "expect": "usb data1 0" },
+    // the old address no longer answers
+    { "cmd": "usb", "line": "xact in 0 0", "expect": "usb timeout" },
+
+    // GET_DESCRIPTOR(CONFIGURATION, 9) at address 5
+    { "cmd": "usb", "line": "xact setup 5 0 8006000200000900", "expect": "usb ack" },
+    { "cmd": "usb", "line": "xact in 5 0", "expect": "usb data1 8 09023b0002010" },
+    { "cmd": "usb", "line": "xact in 5 0", "expect": "usb data0 1 31" },
+    { "cmd": "usb", "line": "xact out 5 0 1", "expect": "usb ack" },
+
+    // GET_DESCRIPTOR(STRING 2, 255): "HCT Keyboard" is 26 bytes, ends short
+    { "cmd": "usb", "line": "xact setup 5 0 800602030904ff00", "expect": "usb ack" },
+    { "cmd": "usb", "line": "xact in 5 0", "expect": "usb data1 8 1a03480043005400" },
+    { "cmd": "usb", "line": "xact in 5 0", "expect": "usb data0 8" },
+    { "cmd": "usb", "line": "xact in 5 0", "expect": "usb data1 8" },
+    { "cmd": "usb", "line": "xact in 5 0", "expect": "usb data0 2 6400" },
+    { "cmd": "usb", "line": "xact out 5 0 1", "expect": "usb ack" },
+
+    // an unsupported request stalls (SYNCH_FRAME)
+    { "cmd": "usb", "line": "xact setup 5 0 820c000081000200", "expect": "usb ack" },
+    { "cmd": "usb", "line": "xact in 5 0", "expect": "usb stall" },
+
+    // SET_CONFIGURATION(1), SET_IDLE(0), SET_PROTOCOL(boot)
+    { "cmd": "usb", "line": "xact setup 5 0 0009010000000000", "expect": "usb ack" },
+    { "cmd": "usb", "line": "xact in 5 0", "expect": "usb data1 0" },
+    { "cmd": "usb", "line": "xact setup 5 0 210a000000000000", "expect": "usb ack" },
+    { "cmd": "usb", "line": "xact in 5 0", "expect": "usb data1 0" },
+    { "cmd": "usb", "line": "xact setup 5 0 210b000000000000", "expect": "usb ack" },
+    { "cmd": "usb", "line": "xact in 5 0", "expect": "usb data1 0" },
+
+    // SET_REPORT(output) with the LED byte: data stage OUT, status IN
+    { "cmd": "usb", "line": "xact setup 5 0 2109000200000100", "expect": "usb ack" },
+    { "cmd": "usb", "line": "xact out 5 0 1 02", "expect": "usb ack" },
+    { "cmd": "usb", "line": "xact in 5 0", "expect": "usb data1 0" },
+
+    // Interrupt IN on EP1: "Hi" = shift+h, release, i, release; then NAK
+    { "cmd": "usb", "line": "wait 50", "expect": "usb ok" },
+    { "cmd": "usb", "line": "xact in 5 1", "expect": "usb data0 8 02000b0000000000" },
+    { "cmd": "usb", "line": "xact in 5 1", "expect": "usb data1 8 0000000000000000" },
+    { "cmd": "usb", "line": "xact in 5 1", "expect": "usb data0 8 00000c0000000000" },
+    { "cmd": "usb", "line": "xact in 5 1", "expect": "usb data1 8 0000000000000000" },
+    { "cmd": "usb", "line": "xact in 5 1", "expect": "usb nak" },
+    // EP2 exists but has nothing to say
+    { "cmd": "usb", "line": "xact in 5 2", "expect": "usb nak" },
+
+    { "cmd": "usb", "line": "status", "expect": "usb ok" },
+    { "cmd": "usb", "line": "wait 1500", "expect": "usb ok" }
+  ]
+}
