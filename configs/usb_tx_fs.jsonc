@@ -1,0 +1,96 @@
+// BIO USB host, transmit side, full speed: core 0 runs sw/usb_host and drives
+// the bus to the full speed mass storage model. The BIO does not receive
+// yet, so only sequences that need no host handshake are used:
+//
+//   - power on, attach seen as D+ high in STATUS, bus reset
+//   - SOF every frame (12000 bit times, frame numbers counting up)
+//   - SETUP + DATA0 GET_DESCRIPTOR: the device ACKs and enters its data stage
+//   - OUT + zero length DATA1: an early status stage, which ends the transfer
+//   - IN to address 9 (nobody there): the host must then wait >= 18 bit times
+//   - OUT + 64 bytes of 0xFF (most bit stuffing) and of 0x00 (most edges)
+//
+// Command words are documented in sw/usb_host/main.c; the bytes after each
+// SEND header are the packet, little endian. Replies on FIFO1 are printed by
+// the fifo_drain steps. Build the program first:
+//
+//   cd sw && python3 -m ziglang build -Dmodule=usb_host -Demit-listing=false
+//   build/bio_sim configs/usb_tx_fs.jsonc
+//   python3 usb-scripts/usb_trace.py waveform/usb_tx_fs.vcd --sim-timing --sigrok
+//
+// --sim-timing: the reset here is 1 ms (TDRST asks for 10 ms) and the first
+// SETUP comes 3 ms after it (TRSTRCY asks for 10 ms), to keep the run short.
+{
+  "fclk_mhz": 700,
+  "usb_device": {
+    "device": "msc",
+    "pins": { "dp": 18, "dm": 17, "dir": 23, "pwr": 19 },
+    "pwr_on_level": 0,
+    "dir_drive_level": 0,
+    "trace": "usb_tx_fs.vcd"
+  },
+  "commands": [
+    // bit rate quantum on core 0 (58 + 85/256 cycles), outputs snap to it,
+    // FIFO0 not empty = event bit 24, FIFO1 not full = event bit 26
+    { "cmd": "clock", "core": 0, "freq_hz": 12000000 },
+    { "cmd": "io_config", "snap_outputs": 0 },
+    { "cmd": "fifo_event", "fifo": 0, "slot": 0, "level": 0, "greater_than": true },
+    { "cmd": "fifo_event", "fifo": 1, "slot": 0, "level": 8, "less_than": true },
+    { "cmd": "load", "core": 0, "bin": "sw/usb_host/usb_host.bin" },
+    { "cmd": "start", "cores": [0] },
+
+    // PINS D+ 18, D- 17, DIR 23 (low = drive); SPEED full
+    // (core 0 times 1024 bits: 85 us); STATUS: unpowered, so the bus is SE0
+    { "cmd": "fifo_write", "bank": 0, "data": ["0x01005E32", "0x02000001", "0x07000000"] },
+    { "cmd": "usb", "line": "wait 100", "expect": "usb ok" },
+    { "cmd": "fifo_drain", "bank": 1 },
+    { "cmd": "usb", "line": "status", "expect": "usb ok dev=msc speed=full attached=1 powered=0" },
+
+    // Out-of-band power on; the device's pull-up makes D+ high
+    { "cmd": "usb", "line": "power on", "expect": "usb ok power on" },
+    { "cmd": "usb", "line": "wait 20", "expect": "usb ok" },
+    { "cmd": "fifo_write", "bank": 0, "data": ["0x07000000"] },
+    { "cmd": "usb", "line": "wait 5", "expect": "usb ok" },
+    { "cmd": "fifo_drain", "bank": 1 },
+    { "cmd": "usb", "line": "status", "expect": "usb ok dev=msc speed=full attached=1 powered=1 reset_seen=0" },
+
+    // RESET for 12000 bit times (1 ms), SOF on
+    { "cmd": "fifo_write", "bank": 0, "data": ["0x05002EE0", "0x04000001"] },
+    { "cmd": "usb", "line": "wait 1100", "expect": "usb ok" },
+    { "cmd": "fifo_drain", "bank": 1 },
+    { "cmd": "usb", "line": "status", "expect": "usb ok dev=msc speed=full attached=1 powered=1 reset_seen=1 addr=0 config=0 ep0=idle" },
+    { "cmd": "usb", "line": "wait 2000", "expect": "usb ok" },
+
+    // SETUP(0,0) + DATA0 80 06 00 01 00 00 40 00 (GET_DESCRIPTOR device, 64)
+    { "cmd": "fifo_write", "bank": 0, "data": ["0x06000803", "0x0010002D", "0x0601800B", "0x000680C3", "0x40000001", "0x0094DD00"] },
+    { "cmd": "usb", "line": "wait 100", "expect": "usb ok" },
+    { "cmd": "usb", "line": "status", "expect": "usb ok dev=msc speed=full attached=1 powered=1 reset_seen=1 addr=0 config=0 ep0=data-in" },
+
+    // OUT(0,0) + DATA1 with no data: early status stage
+    { "cmd": "fifo_write", "bank": 0, "data": ["0x06000803", "0x001000E1", "0x06018003", "0x0000004B"] },
+    { "cmd": "usb", "line": "wait 100", "expect": "usb ok" },
+    { "cmd": "usb", "line": "status", "expect": "usb ok dev=msc speed=full attached=1 powered=1 reset_seen=1 addr=0 config=0 ep0=idle" },
+    { "cmd": "fifo_drain", "bank": 1 },
+
+    // IN(9,0): no answer
+    { "cmd": "fifo_write", "bank": 0, "data": ["0x06018003", "0x00980969"] },
+    { "cmd": "usb", "line": "wait 50", "expect": "usb ok" },
+
+    // OUT(9,1) + DATA0 with 64 x 0xFF, fed in pieces no bigger than the FIFO
+    { "cmd": "fifo_write", "bank": 0, "data": ["0x06000803", "0x002889E1", "0x06018043", "0xFFFFFFC3", "0xFFFFFFFF", "0xFFFFFFFF", "0xFFFFFFFF", "0xFFFFFFFF"] },
+    { "cmd": "usb", "line": "wait 40", "expect": "usb ok" },
+    { "cmd": "fifo_write", "bank": 0, "data": ["0xFFFFFFFF", "0xFFFFFFFF", "0xFFFFFFFF", "0xFFFFFFFF", "0xFFFFFFFF", "0xFFFFFFFF", "0xFFFFFFFF", "0xFFFFFFFF"] },
+    { "cmd": "usb", "line": "wait 40", "expect": "usb ok" },
+    { "cmd": "fifo_write", "bank": 0, "data": ["0xFFFFFFFF", "0xFFFFFFFF", "0xFFFFFFFF", "0x0040FEFF"] },
+    { "cmd": "usb", "line": "wait 100", "expect": "usb ok" },
+
+    // OUT(9,1) + DATA1 with 64 x 0x00
+    { "cmd": "fifo_write", "bank": 0, "data": ["0x06000803", "0x002889E1", "0x06018043", "0x0000004B", "0x00000000", "0x00000000", "0x00000000", "0x00000000"] },
+    { "cmd": "usb", "line": "wait 40", "expect": "usb ok" },
+    { "cmd": "fifo_write", "bank": 0, "data": ["0x00000000", "0x00000000", "0x00000000", "0x00000000", "0x00000000", "0x00000000", "0x00000000", "0x00000000"] },
+    { "cmd": "usb", "line": "wait 40", "expect": "usb ok" },
+    { "cmd": "fifo_write", "bank": 0, "data": ["0x00000000", "0x00000000", "0x00000000", "0x00D0BF00"] },
+    { "cmd": "usb", "line": "wait 1500", "expect": "usb ok" },
+    { "cmd": "fifo_drain", "bank": 1 },
+    { "cmd": "usb", "line": "stats", "expect": "usb ok" }
+  ]
+}

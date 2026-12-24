@@ -23,6 +23,12 @@
 //   monitor    {signal, bit?}                      watch a top-level signal edge
 //   inject     {events:[{cycle,pin,value}...]}      schedule timestamped pin events
 //   run|delay  {cycles, stop_on_trap?}             advance N fclk cycles
+//   usb_device {device, speed, pins, ...}          attach the USB bus + device model
+//                                                  (see sim/usb_model.h; also accepted
+//                                                  as a top-level "usb_device" key)
+//   usb        {line, expect?, timeout_us?}         one "usb ..." model command; blocking
+//                                                  ones (reset/xact/wait) run the sim
+//                                                  until they finish
 //
 // "via" selects the FIFO path: "sfr" (default, main port) or "alias" (the
 // per-bank apbs_fifo page). The register OFFSET is identical either way; only
@@ -36,6 +42,7 @@
 #include "verilated.h"
 #include "verilated_fst_c.h"
 #include "json.hpp"
+#include "usb_model.h"
 
 #include <algorithm>
 #include <chrono>
@@ -60,6 +67,7 @@
 #include <thread>
 #include <arpa/inet.h>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <poll.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -141,6 +149,10 @@ struct ApbPort {
         [&](){ return (uint8_t) dut->PFX##PREADY; }                            \
     }
 
+// The driven socket's "clock": a core's divider, set while it runs.
+class Sim;
+static uint32_t set_core_clock(Sim& sim, int core, uint32_t freq_hz);
+
 // --------------------------------------------------------------------------
 // The simulation engine: clocks, APB transactor, trace, monitors, injection.
 // --------------------------------------------------------------------------
@@ -156,6 +168,10 @@ public:
     bool     tracing = false;
 
     std::map<std::string, ApbPort> ports;
+
+    // Optional USB bus + device model, stepped on every fclk rising edge
+    // (including the edges inside APB transactions, so bus time never pauses).
+    std::unique_ptr<usbsim::UsbModel> usb;
 
     struct Monitor { std::string name; int bit; bool has_bit;
                      std::function<uint32_t()> get; uint32_t last; };
@@ -221,6 +237,8 @@ public:
         dut->fclk = !dut->fclk; dut->hclk = dut->fclk;
         if (++half_count % pclk_div == 0) dut->pclk = !dut->pclk;
         eval_dump();
+        if (usb && dut->fclk)
+            dut->gpio_in = usb->step(half_count / 2, dut->gpio_out, dut->gpio_dir, dut->gpio_in);
     }
     void advance_to_pclk_posedge() {
         uint8_t prev = dut->pclk;
@@ -323,6 +341,20 @@ public:
 
     // one fclk cycle, with injection applied first and monitors sampled after
     void tick() { apply_due_injects(); half_step(); half_step(); cycle++; sample_monitors(); }
+
+    // Run one "usb ..." command. Blocking ones advance the sim until the model
+    // reports completion, giving up after timeout_us of simulated time.
+    std::string usb_command(const std::string& line, double timeout_us = 200000.0) {
+        if (!usb) return "usb err no usb_device configured";
+        usbsim::UsbModel::CmdResult r = usb->command(line);
+        if (!r.wait) return r.reply;
+        const uint64_t limit = (uint64_t)(timeout_us * 1e-6 * (double)fclk_hz);
+        for (uint64_t n = 0; !usb->command_done(); ++n) {
+            if (n >= limit || g_stop) return "usb err sim timeout waiting for: " + line;
+            tick();
+        }
+        return usb->command_result();
+    }
 
     void draw_bar(uint64_t done, uint64_t total,
                   std::chrono::steady_clock::time_point t0) {
@@ -491,6 +523,11 @@ public:
     //   fifo_read  <bank> <count>       same shape, explicit count
     //   set <pin> <val>                 immediate input (no reply)
     //   get <signal>                    -> reply: val <signal> 0x........
+    //   fifo_write <bank> <w> [w...]    push words to a TX FIFO -> reply: wrote <bank> <n>
+    //   flevel                          -> reply: flevel 0x........ (sfr_flevel)
+    //   usb <command...>                USB model command (needs usb_device) ->
+    //                                     reply: usb ok|ack|nak|stall|timeout|data0|data1|err ...
+    //                                     reset/xact/wait run the sim until done
     //   stop                            end session
     int serve_accept(int port, bool wait_for_client, int* lfd_out) {
         int lfd = ::socket(AF_INET, SOCK_STREAM, 0);
@@ -510,6 +547,7 @@ public:
                 if (r<0 && errno!=EINTR) { perror("[serve] poll"); break; }
             }
         }
+        if (cfd >= 0) { int yes=1; ::setsockopt(cfd, IPPROTO_TCP, TCP_NODELAY, &yes, sizeof yes); }
         *lfd_out = lfd; return cfd;
     }
 
@@ -536,6 +574,30 @@ public:
             }
             return false;
         }
+        if (op=="fifo_write") {
+            int bank=-1; is>>bank;
+            if (bank<0 || bank>3) { send_line("# err fifo_write <bank 0..3> <word>..."); return false; }
+            std::vector<uint32_t> words; std::string w;
+            try { while (is>>w) words.push_back((uint32_t)std::stoul(w,nullptr,0)); }
+            catch (const std::exception&) { send_line("# err fifo_write: bad word '" + w + "'"); return false; }
+            for (uint32_t v : words) apb_write(ports["sfr"], fifo_off(bank,true), v);
+            char b[48]; snprintf(b,sizeof b,"wrote %d %zu",bank,words.size()); send_line(b);
+            return false;
+        }
+        if (op=="flevel") {
+            char b[48]; snprintf(b,sizeof b,"flevel 0x%08x",apb_read(ports["sfr"], SFR.at("sfr_flevel").offset));
+            send_line(b);
+            return false;
+        }
+        if (op=="clock") {
+            int core=-1; uint32_t hz=0;
+            if (!(is>>core>>hz) || core<0 || core>3 || hz==0) {
+                send_line("# err clock <core 0..3> <freq_hz>"); return false; }
+            set_core_clock(*this, core, hz);
+            char b[48]; snprintf(b,sizeof b,"clock %d %u",core,hz); send_line(b);
+            return false;
+        }
+        if (op=="usb") { send_line(usb_command(line)); return false; }
         if (op=="stop" || op=="quit") return true;
         send_line("# err unknown command: " + op);
         return false;
@@ -659,6 +721,37 @@ static Dividers compute_dividers(uint64_t fclk_hz, uint32_t target, bool allow_f
         uint32_t q1=compute_freq(fclk_hz,d1,0), q2=compute_freq(fclk_hz,d2,0);
         return err(q1,target) <= err(q2,target) ? Dividers{d1,0,q1} : Dividers{d2,0,q2};
     }
+}
+
+// A core's fractional divider for freq_hz, as a config's "clock" command sets
+// it, and the core off external clocking. Returns the rate it gets.
+static uint32_t set_core_clock(Sim& sim, int core, uint32_t freq_hz) {
+    Dividers d = compute_dividers(sim.fclk_hz, freq_hz, true);
+    uint32_t qdiv = ((uint32_t)d.div_int << 16) | ((uint32_t)d.div_frac << 8);
+    sim.apb_write(sim.ports["sfr"], SFR.at("sfr_qdiv0").offset + 4u*core, qdiv);
+    uint32_t eoff = SFR.at("sfr_extclock").offset;
+    sim.apb_write(sim.ports["sfr"], eoff, sim.apb_read(sim.ports["sfr"], eoff) & ~(1u << core));
+    printf("[clock] core %d <= %u Hz (frac)  div_int=%u div_frac=%u  (qdiv=0x%08x)  actual=%u Hz\n",
+           core, freq_hz, d.div_int, d.div_frac, qdiv, d.actual);
+    return d.actual;
+}
+
+// Attach the USB bus + device model. A bare trace filename goes under
+// waveform/, like the FST trace.
+static void create_usb_model(Sim& sim, const json& c) {
+    json m = c;
+    m.erase("cmd");
+    std::string tr = m.value("trace", std::string(""));
+    if (!tr.empty()) {
+        if (tr.find('/') == std::string::npos) tr = "waveform/" + tr;
+        auto slash = tr.find_last_of('/');
+        if (slash != std::string::npos) mkdir_p(tr.substr(0, slash));
+        m["trace"] = tr;
+    }
+    sim.usb = std::make_unique<usbsim::UsbModel>(m, (double)sim.fclk_hz);
+    // One step now so the model's clock matches the harness before any
+    // "usb" command is issued.
+    sim.dut->gpio_in = sim.usb->step(sim.half_count / 2, sim.dut->gpio_out, sim.dut->gpio_dir, sim.dut->gpio_in);
 }
 
 // --------------------------------------------------------------------------
@@ -887,6 +980,19 @@ static void execute_command(Sim& sim, const json& c) {
         printf("[run] up to %llu cycles%s\n",(unsigned long long)cyc, sot?" (stop on trap)":"");
         if (sim.run(cyc, sot)) printf("[run] core0 trap at ~%llu cycles\n",(unsigned long long)sim.cycle);
 
+    } else if (cmd=="usb_device") {
+        create_usb_model(sim, c);
+
+    } else if (cmd=="usb") {
+        const std::string line = c.at("line").get<std::string>();
+        const std::string reply = sim.usb_command(line, c.value("timeout_us", 200000.0));
+        printf("[usb] %s -> %s\n", line.c_str(), reply.c_str());
+        if (c.contains("expect")) {
+            const std::string want = c["expect"].get<std::string>();
+            if (reply.rfind(want, 0) != 0)
+                throw std::runtime_error("usb: '" + line + "' replied '" + reply + "', expected '" + want + "'");
+        }
+
     } else {
         fprintf(stderr,"[cmd] WARN ignoring unknown command '%s'\n", cmd.c_str());
     }
@@ -968,15 +1074,22 @@ int main(int argc, char** argv) {
            cfginfo, CFGINFO_EXPECT, cfginfo==CFGINFO_EXPECT ? "PASS":"FAIL");
 
     try {
+        if (cfg.contains("usb_device")) create_usb_model(sim, cfg["usb_device"]);
         for (const auto& c : build_commands(cfg)) execute_command(sim, c);
     } catch (const std::exception& e) {
         fprintf(stderr,"[cmd] ERROR: %s\n", e.what());
         sim.run_fclk_cycles(64);
+        if (sim.usb) sim.usb->summary();
         return 1;
     }
 
     sim.run_fclk_cycles(64);
     printf("[done] sim_time = %llu ps  (%llu cycles)\n",
            (unsigned long long)sim.time_ps, (unsigned long long)sim.cycle);
+    if (sim.usb) {
+        // USB protocol or fixture errors fail the run, so scripted tests self-check.
+        sim.usb->summary();
+        if (sim.usb->errors()) return 1;
+    }
     return 0;
 }
