@@ -18,6 +18,11 @@ pub fn build(b: *std.Build) void {
 
     // always emit binary for this variant of the script
     const emit_binary = true;
+    const warn_register_access = b.option(
+        bool,
+        "warn-register-access",
+        "Warn about invalid reads or writes of BIO special registers in the linked code",
+    ) orelse false;
 
     // -Demit-listing=<bool>: also produce an objdump-style .dis listing next to
     // the .bin/.rs. On by default so every build yields the full artifact set
@@ -87,6 +92,9 @@ pub fn build(b: *std.Build) void {
     py_cmd.has_side_effects = true;
     if (emit_binary) {
         py_cmd.addArg("--emit-binary");
+    }
+    if (warn_register_access) {
+        py_cmd.addArg("--warn-register-access");
     }
     if (emit_listing) {
         py_cmd.addArg("--emit-listing");

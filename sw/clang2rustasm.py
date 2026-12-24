@@ -16,6 +16,7 @@ Options:
     --end-label L     End label name (default: derived from module)
     --label-base N    Starting numeric label number (default: 20)
     -o FILE           Override output file path
+    --warn-register-access  Warn about special-register operands with --emit-binary
     --emit-binary     Generate .bin with post-link verification and JAL / %lo() repair
     --zig-exe PATH    Zig executable used for binary assembly/linking
     --emit-listing    Generate a disassembly listing
@@ -129,6 +130,11 @@ def parse_args():
         help="Also assemble the errata-patched code into a flat binary (<module>/<module>.bin)",
     )
     parser.add_argument(
+        "--warn-register-access",
+        action="store_true",
+        help="Warn about invalid BIO special-register accesses in the linked binary",
+    )
+    parser.add_argument(
         "--zig-exe",
         default="zig",
         metavar="PATH",
@@ -145,7 +151,10 @@ def parse_args():
         metavar="PATH",
         help="RISC-V objdump for --emit-listing (default: auto-detect riscv64-*-objdump)",
     )
-    return parser.parse_args()
+    args = parser.parse_args()
+    if args.warn_register_access and not args.emit_binary:
+        parser.error("--warn-register-access requires --emit-binary")
+    return args
 
 
 def resolve_paths(args):
@@ -1727,7 +1736,7 @@ def assemble_to_listing(asm_path, obj_path, dis_path, zig_exe, objdump_exe, star
 
 
 def assemble_to_binary(asm_path, ld_path, bin_path, zig_exe,
-                       *, marker_words=0, verify=True, image_limit=0xF00):
+                       *, marker_words=0, verify=True, image_limit=0xF00, warn_register_access=False):
     """
     Assemble + link the generated .s file into a flat binary using zig cc.
 
@@ -1787,7 +1796,7 @@ SECTIONS {{
     if not verify:
         return
     try:
-        code_end = check_linked_binary(bin_path, image_limit=image_limit, on_errata="error")
+        code_end = check_linked_binary(bin_path, image_limit=image_limit, on_errata="error", warn_register_access=warn_register_access)
     except (ValueError, OSError) as exc:
         print(f"[ERROR] {exc}", file=sys.stderr)
         try:
@@ -2287,7 +2296,7 @@ def main():
 
             assemble_to_binary(
                 asm_out, ld_out, bin_out, args.zig_exe,
-                image_limit=image_limit,
+                image_limit=image_limit, warn_register_access=args.warn_register_access
             )
             if probed_image is not None:
                 with open(bin_out, "rb") as f:
