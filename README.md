@@ -5,6 +5,10 @@ everything it would do (load code, poke control registers, start cores) is
 reduced to APB transactions on the block's slave ports, driven from C++. The
 original ASIC RTL is used unmodified and built with `+define+SIM`.
 
+> USB host work: see [`USB_HOST.md`](USB_HOST.md) for the BIO USB host
+> firmware build, device models, Python clients, trace checker, and the full
+> USB host regression commands.
+
 ## Development Loop
 
 The basic development loop is:

@@ -1,0 +1,24 @@
+// Fixture check: the device's VDD switch on PC3 (BIO19) is active low, and an
+// undriven BIO pin floats high on its weak pull-up. With no BIO program
+// running, the device must stay unpowered, the bus must sit in SE0 (15k
+// pull-downs only), and the BIO must read D+ = D- = 0 (DIR also floats high,
+// which is "receive from the device").
+//
+//   build/bio_sim configs/usb_power_pin.jsonc
+{
+  "fclk_mhz": 700,
+  "usb_device": {
+    "device": "keyboard",
+    "pins": { "dp": 18, "dm": 17, "dir": 23, "pwr": 19 },
+    "pwr_on_level": 0,
+    "dir_drive_level": 0,
+    "trace": "usb_power_pin.vcd"
+  },
+  "commands": [
+    { "cmd": "monitor", "signal": "gpio_in", "bit": 17 },
+    { "cmd": "monitor", "signal": "gpio_in", "bit": 18 },
+    { "cmd": "usb", "line": "wait 20", "expect": "usb ok" },
+    { "cmd": "usb", "line": "status", "expect": "usb ok dev=keyboard speed=low attached=1 powered=0" },
+    { "cmd": "peek", "name": "sfr_dbg_padoe" }
+  ]
+}

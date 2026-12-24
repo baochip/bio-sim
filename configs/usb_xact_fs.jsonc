@@ -1,0 +1,35 @@
+// BIO USB host, transactions, full speed, driven from Python: the BIO is the
+// host. Three-core layout (core 0 host/TX, core 1 polled edge sampler, core
+// 3 decoder; core 2 is free) with the mass storage model. The client runs
+// usb_refhost.py's enumeration and mass storage driver with every
+// transaction an XFER: core 0 sends the token (and DATA), core 1 samples the
+// answer edges, and core 0 ACKs good DATA; core 3 reports the answer on FIFO3.
+//
+//   cd sw && for m in usb_host usb_edge usb_rx; do python3 -m ziglang build -Dmodule=$m -Demit-listing=false; done
+//   build/bio_sim configs/usb_xact_fs.jsonc &
+//   python3 clients/usb_bio_host.py --speed full --test xact
+//   python3 usb-scripts/usb_trace.py waveform/usb_xact_fs.vcd --sim-timing --sigrok
+{
+  "fclk_mhz": 700,
+  "usb_device": {
+    "device": "msc",
+    "pins": { "dp": 18, "dm": 17, "dir": 23, "pwr": 19 },
+    "pwr_on_level": 0,
+    "dir_drive_level": 0,
+    "trace": "usb_xact_fs.vcd"
+  },
+  "commands": [
+    { "cmd": "clock", "core": 0, "freq_hz": 12000000 },
+    { "cmd": "clock", "core": 1, "style": "fixed", "div_int": 0, "div_frac": 0 },
+    { "cmd": "io_config", "snap_outputs": 0, "i_inv": "0x60000" },
+    { "cmd": "fifo_event", "fifo": 0, "slot": 0, "level": 0, "greater_than": true },
+    { "cmd": "fifo_event", "fifo": 1, "slot": 0, "level": 8, "less_than": true },
+    { "cmd": "fifo_event", "fifo": 2, "slot": 0, "level": 0, "greater_than": true },
+    { "cmd": "fifo_event", "fifo": 3, "slot": 0, "level": 8, "less_than": true },
+    { "cmd": "load", "core": 0, "bin": "sw/usb_host/usb_host.bin" },
+    { "cmd": "load", "core": 1, "bin": "sw/usb_edge/usb_edge.bin" },
+    { "cmd": "load", "core": 3, "bin": "sw/usb_rx/usb_rx.bin" },
+    { "cmd": "start", "cores": [0, 1, 3] },
+    { "cmd": "serve", "port": 5555, "mode": "driven" }
+  ]
+}

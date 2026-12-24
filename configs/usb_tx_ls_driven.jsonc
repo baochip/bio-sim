@@ -1,0 +1,28 @@
+// BIO USB host, transmit side, low speed, driven from Python: the same
+// register setup as usb_tx_ls.jsonc, then a DRIVEN socket. The client plays
+// the host CPU (command words on FIFO0, replies on FIFO1) and checks the
+// BIO's replies and what the low speed keyboard model received:
+//
+//   cd sw && python3 -m ziglang build -Dmodule=usb_host -Demit-listing=false
+//   build/bio_sim configs/usb_tx_ls_driven.jsonc &
+//   python3 clients/usb_bio_host.py --speed low
+//   python3 usb-scripts/usb_trace.py waveform/usb_tx_ls_driven.vcd --sim-timing --sigrok
+{
+  "fclk_mhz": 700,
+  "usb_device": {
+    "device": "keyboard",
+    "pins": { "dp": 18, "dm": 17, "dir": 23, "pwr": 19 },
+    "pwr_on_level": 0,
+    "dir_drive_level": 0,
+    "trace": "usb_tx_ls_driven.vcd"
+  },
+  "commands": [
+    { "cmd": "clock", "core": 0, "freq_hz": 1500000 },
+    { "cmd": "io_config", "snap_outputs": 0 },
+    { "cmd": "fifo_event", "fifo": 0, "slot": 0, "level": 0, "greater_than": true },
+    { "cmd": "fifo_event", "fifo": 1, "slot": 0, "level": 8, "less_than": true },
+    { "cmd": "load", "core": 0, "bin": "sw/usb_host/usb_host.bin" },
+    { "cmd": "start", "cores": [0] },
+    { "cmd": "serve", "port": 5555, "mode": "driven" }
+  ]
+}

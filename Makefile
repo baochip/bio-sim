@@ -43,6 +43,7 @@ build: $(JSON)
 	$(VERILATOR) $(VFLAGS) \
 	  -f rtl.f \
 	  $(CURDIR)/sim/sim_main.cpp \
+	  $(CURDIR)/sim/usb_model.cpp \
 	  --CFLAGS "$(CFLAGS_EXTRA)" \
 	  --LDFLAGS "$(LDFLAGS_EXTRA)" \
 	  -Mdir $(BUILD) -o bio_sim
