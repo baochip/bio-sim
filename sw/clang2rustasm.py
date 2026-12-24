@@ -1787,7 +1787,7 @@ SECTIONS {{
     if not verify:
         return
     try:
-        code_end = check_linked_binary(bin_path, image_limit=image_limit)
+        code_end = check_linked_binary(bin_path, image_limit=image_limit, on_errata="error")
     except (ValueError, OSError) as exc:
         print(f"[ERROR] {exc}", file=sys.stderr)
         try:
