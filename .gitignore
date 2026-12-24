@@ -12,5 +12,8 @@ zig-out/
 # disassembly listings
 *.dis
 
+# Python droppings
+__pycache__/
+
 # Maintainer's notes & todo's
 notes.md

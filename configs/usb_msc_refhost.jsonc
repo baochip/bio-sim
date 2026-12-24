@@ -1,0 +1,22 @@
+// Full speed mass storage model + reference host, driven from Python.
+// The sim opens a DRIVEN socket and waits; the client enumerates the device
+// and runs INQUIRY / TEST UNIT READY / READ CAPACITY / READ(10) / WRITE(10)
+// plus the stall-and-recover error paths:
+//
+//   build/bio_sim configs/usb_msc_refhost.jsonc &
+//   python3 clients/usb_refhost.py --port 5555
+//   python3 usb-scripts/usb_trace.py waveform/usb_msc_refhost.vcd --sim-timing --sigrok
+{
+  "fclk_mhz": 700,
+  "usb_device": {
+    "device": "msc",
+    "pins": { "dp": 18, "dm": 17, "dir": 23, "pwr": -1 },  // pwr -1: always powered
+    "refhost": true,
+    "trace": "usb_msc_refhost.vcd",
+    "verbose": 1,
+    "msc": { "unit_attention": true }  // first TEST UNIT READY fails, like a real stick after reset
+  },
+  "commands": [
+    { "cmd": "serve", "port": 5555, "mode": "driven" }
+  ]
+}

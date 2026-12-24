@@ -1,0 +1,31 @@
+// A sloppy host, to show that the host-side checks work. The reference host
+// is slowed down to answer device data after 9 bit times (the limit is 7.5)
+// and to give up on a missing response after only 12 bit times (it must wait
+// at least 18). The transfers still work, because this device is lenient,
+// but both the model and the trace checker must report the violations:
+//
+//   build/bio_sim configs/usb_host_faults.jsonc              # exit 1: "host ACK came 9.00 bit times ..."
+//   python3 usb-scripts/usb_trace.py waveform/usb_host_faults.vcd --sim-timing   # exit 1: host errors
+{
+  "fclk_mhz": 700,
+  "usb_device": {
+    "device": "keyboard",
+    "pins": { "dp": 18, "dm": 17, "dir": 23, "pwr": -1 },
+    "refhost": true,
+    "refhost_ipd_bits": 9,
+    "refhost_timeout_bits": 12,
+    "trace": "usb_host_faults.vcd"
+  },
+  "commands": [
+    { "cmd": "usb", "line": "sof on", "expect": "usb ok" },
+    { "cmd": "usb", "line": "reset 20", "expect": "usb ok reset" },
+    { "cmd": "usb", "line": "xact setup 0 0 8006000100004000", "expect": "usb ack" },
+    { "cmd": "usb", "line": "xact in 0 0", "expect": "usb data1 8 1201100100000008" },
+    // nobody lives at address 9: no response, and the host retries too soon
+    { "cmd": "usb", "line": "xact in 9 0", "expect": "usb timeout" },
+    { "cmd": "usb", "line": "xact in 0 0", "expect": "usb data0 8 4f1c020010010102" },
+    { "cmd": "usb", "line": "xact in 0 0", "expect": "usb data1 2 0001" },
+    { "cmd": "usb", "line": "xact out 0 0 1", "expect": "usb ack" },
+    { "cmd": "usb", "line": "wait 50", "expect": "usb ok" }
+  ]
+}

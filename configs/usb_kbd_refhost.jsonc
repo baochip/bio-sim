@@ -1,0 +1,20 @@
+// Low speed keyboard model + reference host, driven from Python. The model
+// types "Hello, BIO!" followed by Enter once it is configured:
+//
+//   build/bio_sim configs/usb_kbd_refhost.jsonc &
+//   python3 clients/usb_refhost.py --port 5555 --expect-text 'Hello, BIO!\n'
+//   python3 usb-scripts/usb_trace.py waveform/usb_kbd_refhost.vcd --sim-timing --sigrok
+{
+  "fclk_mhz": 700,
+  "usb_device": {
+    "device": "keyboard",
+    "pins": { "dp": 18, "dm": 17, "dir": 23, "pwr": -1 },  // pwr -1: always powered
+    "refhost": true,
+    "trace": "usb_kbd_refhost.vcd",
+    "verbose": 1,
+    "keyboard": { "type_text": "Hello, BIO!\\n" }
+  },
+  "commands": [
+    { "cmd": "serve", "port": 5555, "mode": "driven" }
+  ]
+}

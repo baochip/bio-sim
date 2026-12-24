@@ -1,4 +1,6 @@
 
+import contextlib
+import io
 import tempfile
 import unittest
 from pathlib import Path
@@ -50,6 +52,38 @@ class BioErrataTests(unittest.TestCase):
         ))
         self.assertEqual(scan_linked_code(image, 12), [])
 
+    def test_utype_field_20(self):
+        # lui x10, 0xa0 and auipc x10, 0xa0: bits [19:15] are 20.
+        for word in (0x000A0537, 0x000A0517):
+            with self.subTest(word=hex(word)):
+                self.assertEqual(
+                    scan_linked_code(w(word), 4),
+                    [(0, word, "phantom-rs1-quantum")],
+                )
+
+    def test_utype_field_30(self):
+        # lui x11, 0xff0 is what a constant 0x00FF0000 compiles to.
+        for word in (0x00FF05B7, 0x00FF0597):
+            with self.subTest(word=hex(word)):
+                self.assertEqual(
+                    scan_linked_code(w(word), 4),
+                    [(0, word, "phantom-rs1-event")],
+                )
+
+    def test_utype_other_fields_unchanged(self):
+        # Fields 21 and 29 have no effect; field 16 stays BUG1 only.
+        image = w(0x000A8537) + w(0x000E8537)
+        self.assertEqual(scan_linked_code(image, 8), [])
+        self.assertEqual(
+            scan_linked_code(w(0x00080037), 4),
+            [(0, 0x00080037, "BUG1 phantom-rs1")],
+        )
+
+    def test_jal_field_30_not_reported(self):
+        # JAL is outside this rule: bits [19:15] are part of its offset.
+        word = 0x000F00EF
+        self.assertEqual(scan_linked_code(w(word), 4), [])
+
     def test_appended_data_excluded(self):
         image = b"\x01\x00\x00\x00" + w(0xD54FF0EF)
         self.assertEqual(scan_linked_code(image, 2), [])
@@ -97,6 +131,40 @@ class BioErrataTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "BUG2"):
                 check_linked_binary(binary)
 
+    def test_errata_policy_error_removes_binary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = Path(tmp) / "image.bin"
+            binary.write_bytes(w(0xD54FF0EF) + w(4))
+
+            with self.assertRaisesRegex(ValueError, "Unsafe"):
+                check_linked_binary(binary, on_errata="error")
+
+            self.assertFalse(binary.exists())
+
+    def test_errata_policy_warn_keeps_binary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = Path(tmp) / "image.bin"
+            binary.write_bytes(w(0xD54FF0EF) + w(4))
+
+            stdout = io.StringIO()
+            stderr = io.StringIO()
+            with contextlib.redirect_stdout(stdout), \
+                    contextlib.redirect_stderr(stderr):
+                code_end = check_linked_binary(binary, on_errata="warn")
+
+            self.assertEqual(code_end, 4)
+            self.assertTrue(binary.exists())
+            warning = stdout.getvalue() + stderr.getvalue()
+            self.assertIn("WARNING", warning)
+            self.assertIn("BUG2", warning)
+
+    def test_errata_policy_invalid(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = Path(tmp) / "image.bin"
+            binary.write_bytes(w(0xD54FF0EF) + w(4))
+
+            with self.assertRaises(ValueError):
+                check_linked_binary(binary, on_errata="bogus")
     def kinds(self, image):
         return [kind for _, _, kind in scan_linked_code(image, len(image))]
 
